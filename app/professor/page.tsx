@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { CheckCircle2, Download, Edit3, LogOut, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, Download, Edit3, LogOut, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import Dialog from '@/components/Dialog';
@@ -18,11 +18,33 @@ import { getTotalScore, MISSIONS_CONFIG } from '@/lib/simulation-engine';
 import { fetchMissionAvailability, setMissionAvailability } from '@/lib/mission-availability';
 import { wireBackground } from '@/lib/wires';
 
+type SortOption =
+  | 'nome_asc'
+  | 'nome_desc'
+  | 'nota_desc'
+  | 'nota_asc'
+  | 'missoes_desc'
+  | 'missoes_asc'
+  | 'etapa_desc'
+  | 'etapa_asc';
+
+function normalizeText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export default function ProfessorDashboardPage() {
   const router = useRouter();
   const [evaluations, setEvaluations] = useState<StudentFullEvaluation[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterClass, setFilterClass] = useState('todas');
+  const [filterStatus, setFilterStatus] = useState<'todas' | 'pendente' | 'validado'>('todas');
+  const [filterProgress, setFilterProgress] = useState<'todos' | 'nao_iniciado' | 'em_andamento' | 'concluido'>('todos');
+  const [filterScore, setFilterScore] = useState<'todas' | 'alta' | 'media' | 'baixa' | 'zerada'>('todas');
+  const [sortBy, setSortBy] = useState<SortOption>('nome_asc');
   const [selectedStudent, setSelectedStudent] = useState<StudentFullEvaluation | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [databaseConnected, setDatabaseConnected] = useState(false);
@@ -222,12 +244,81 @@ export default function ProfessorDashboardPage() {
     ? (evaluations.reduce((acc, curr) => acc + curr.finalTotalScore, 0) / totalStudents).toFixed(1)
     : '0.0';
 
-  // Filtered
-  const filteredList = evaluations.filter((item) => {
-    const matchesSearch = item.student.fullName.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesClass = filterClass === 'todas' || item.student.className === filterClass;
-    return matchesSearch && matchesClass;
-  });
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    filterClass !== 'todas' ||
+    filterStatus !== 'todas' ||
+    filterProgress !== 'todos' ||
+    filterScore !== 'todas';
+
+  const handleClearFilters = () => {
+    setSearchQuery('');
+    setFilterClass('todas');
+    setFilterStatus('todas');
+    setFilterProgress('todos');
+    setFilterScore('todas');
+  };
+
+  const toggleColumnSort = (asc: SortOption, desc: SortOption) => {
+    setSortBy((current) => (current === asc ? desc : asc));
+  };
+
+  // Filtered and sorted
+  const normalizedQuery = normalizeText(searchQuery);
+  const filteredList = evaluations
+    .filter((item) => {
+      const matchesSearch =
+        !normalizedQuery ||
+        normalizeText(item.student.fullName).includes(normalizedQuery);
+      const matchesClass = filterClass === 'todas' || item.student.className === filterClass;
+
+      const isReviewed = Boolean(item.reviewedBy);
+      const matchesStatus =
+        filterStatus === 'todas' ||
+        (filterStatus === 'validado' && isReviewed) ||
+        (filterStatus === 'pendente' && !isReviewed);
+
+      const completedCount = item.session.completedMissions.length;
+      const isCompleted = item.session.status === 'concluido' || completedCount >= 8;
+      const matchesProgress =
+        filterProgress === 'todos' ||
+        (filterProgress === 'nao_iniciado' && completedCount === 0 && !isCompleted) ||
+        (filterProgress === 'em_andamento' && completedCount > 0 && !isCompleted) ||
+        (filterProgress === 'concluido' && isCompleted);
+
+      const score = item.finalTotalScore;
+      const matchesScore =
+        filterScore === 'todas' ||
+        (filterScore === 'alta' && score >= 7) ||
+        (filterScore === 'media' && score >= 5 && score < 7) ||
+        (filterScore === 'baixa' && score > 0 && score < 5) ||
+        (filterScore === 'zerada' && score === 0);
+
+      return matchesSearch && matchesClass && matchesStatus && matchesProgress && matchesScore;
+    })
+    .sort((a, b) => {
+      const nameCompare = a.student.fullName.localeCompare(b.student.fullName, 'pt-BR', { sensitivity: 'base' });
+      switch (sortBy) {
+        case 'nome_asc':
+          return nameCompare;
+        case 'nome_desc':
+          return -nameCompare;
+        case 'nota_desc':
+          return b.finalTotalScore - a.finalTotalScore || nameCompare;
+        case 'nota_asc':
+          return a.finalTotalScore - b.finalTotalScore || nameCompare;
+        case 'missoes_desc':
+          return b.session.completedMissions.length - a.session.completedMissions.length || nameCompare;
+        case 'missoes_asc':
+          return a.session.completedMissions.length - b.session.completedMissions.length || nameCompare;
+        case 'etapa_desc':
+          return b.session.currentStage - a.session.currentStage || nameCompare;
+        case 'etapa_asc':
+          return a.session.currentStage - b.session.currentStage || nameCompare;
+        default:
+          return nameCompare;
+      }
+    });
 
   // Registered classes plus any class name still used by students (e.g. demo students)
   const classFilterOptions = Array.from(new Set([...turmas.map((t) => t.nome), ...evaluations.map((e) => e.student.className)])).sort(
@@ -445,12 +536,32 @@ export default function ProfessorDashboardPage() {
         </section>
 
         <section aria-labelledby="titulo-dossies" className="folha overflow-hidden">
-          <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-linha">
-            <h2 id="titulo-dossies" className="text-2xl font-extrabold">
-              Dossiês dos estudantes
-            </h2>
-            <div className="flex flex-col sm:flex-row gap-3 md:w-auto w-full">
-              <div className="relative sm:w-72">
+          <div className="p-4 sm:p-5 space-y-4 border-b border-linha">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 id="titulo-dossies" className="text-2xl font-extrabold">
+                  Dossiês dos estudantes
+                </h2>
+                <p className="text-sm text-grafite-2 mt-0.5">
+                  {filteredList.length === totalStudents
+                    ? `${totalStudents} ${totalStudents === 1 ? 'estudante' : 'estudantes'}`
+                    : `Exibindo ${filteredList.length} de ${totalStudents} ${totalStudents === 1 ? 'estudante' : 'estudantes'}`}
+                </p>
+              </div>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="btn btn-discreto !min-h-10 !py-1.5 self-start sm:self-auto"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                  Limpar filtros
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+              <div className="relative sm:col-span-2 lg:col-span-2">
                 <label htmlFor="busca-aluno" className="sr-only">
                   Buscar aluno por nome
                 </label>
@@ -464,17 +575,92 @@ export default function ProfessorDashboardPage() {
                   className="campo !pl-10"
                 />
               </div>
+
               <div>
                 <label htmlFor="filtro-turma" className="sr-only">
                   Filtrar por turma
                 </label>
-                <select id="filtro-turma" value={filterClass} onChange={(e) => setFilterClass(e.target.value)} className="campo sm:w-56">
-                  <option value="todas">Todas as Turmas</option>
+                <select id="filtro-turma" value={filterClass} onChange={(e) => setFilterClass(e.target.value)} className="campo">
+                  <option value="todas">Todas as turmas</option>
                   {classFilterOptions.map((nome) => (
                     <option key={nome} value={nome}>
                       {nome}
                     </option>
                   ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="filtro-situacao" className="sr-only">
+                  Filtrar por situação
+                </label>
+                <select
+                  id="filtro-situacao"
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value as 'todas' | 'pendente' | 'validado')}
+                  className="campo"
+                >
+                  <option value="todas">Todas as situações</option>
+                  <option value="pendente">Revisão pendente</option>
+                  <option value="validado">Validado pelo docente</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="filtro-progresso" className="sr-only">
+                  Filtrar por progresso
+                </label>
+                <select
+                  id="filtro-progresso"
+                  value={filterProgress}
+                  onChange={(e) => setFilterProgress(e.target.value as 'todos' | 'nao_iniciado' | 'em_andamento' | 'concluido')}
+                  className="campo"
+                >
+                  <option value="todos">Todo progresso</option>
+                  <option value="nao_iniciado">Não iniciou (0/8)</option>
+                  <option value="em_andamento">Em andamento (1–7/8)</option>
+                  <option value="concluido">Concluiu tudo (8/8)</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="filtro-nota" className="sr-only">
+                  Filtrar por faixa de nota
+                </label>
+                <select
+                  id="filtro-nota"
+                  value={filterScore}
+                  onChange={(e) => setFilterScore(e.target.value as 'todas' | 'alta' | 'media' | 'baixa' | 'zerada')}
+                  className="campo"
+                >
+                  <option value="todas">Todas as notas</option>
+                  <option value="alta">Nota 7,0 ou mais</option>
+                  <option value="media">Nota de 5,0 a 6,9</option>
+                  <option value="baixa">Nota abaixo de 5,0</option>
+                  <option value="zerada">Sem nota (0,0)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2">
+                <label htmlFor="ordenar-dossies" className="text-sm font-semibold text-grafite-2 whitespace-nowrap">
+                  Ordenar por:
+                </label>
+                <select
+                  id="ordenar-dossies"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortOption)}
+                  className="campo !w-auto !min-h-10 !py-1.5 text-sm"
+                >
+                  <option value="nome_asc">Nome (A → Z)</option>
+                  <option value="nome_desc">Nome (Z → A)</option>
+                  <option value="nota_desc">Maior nota</option>
+                  <option value="nota_asc">Menor nota</option>
+                  <option value="missoes_desc">Mais missões concluídas</option>
+                  <option value="missoes_asc">Menos missões concluídas</option>
+                  <option value="etapa_desc">Etapa mais avançada</option>
+                  <option value="etapa_asc">Etapa inicial</option>
                 </select>
               </div>
             </div>
@@ -490,11 +676,87 @@ export default function ProfessorDashboardPage() {
               <caption className="sr-only">Estudantes, progresso e nota de processo</caption>
               <thead className="bg-papel text-grafite-2">
                 <tr>
-                  <th scope="col" className="px-4 py-3 font-semibold">Estudante</th>
+                  <th
+                    scope="col"
+                    aria-sort={sortBy === 'nome_asc' ? 'ascending' : sortBy === 'nome_desc' ? 'descending' : 'none'}
+                    className="px-4 py-3 font-semibold"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort('nome_asc', 'nome_desc')}
+                      className="inline-flex items-center gap-1.5 hover:text-grafite transition-colors"
+                    >
+                      Estudante
+                      {sortBy === 'nome_asc' ? (
+                        <ArrowUp className="w-4 h-4 text-caneta" aria-hidden="true" />
+                      ) : sortBy === 'nome_desc' ? (
+                        <ArrowDown className="w-4 h-4 text-caneta" aria-hidden="true" />
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 opacity-50" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
                   <th scope="col" className="px-4 py-3 font-semibold">Turma</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Etapa atual</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Missões</th>
-                  <th scope="col" className="px-4 py-3 font-semibold">Nota</th>
+                  <th
+                    scope="col"
+                    aria-sort={sortBy === 'etapa_asc' ? 'ascending' : sortBy === 'etapa_desc' ? 'descending' : 'none'}
+                    className="px-4 py-3 font-semibold"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort('etapa_desc', 'etapa_asc')}
+                      className="inline-flex items-center gap-1.5 hover:text-grafite transition-colors"
+                    >
+                      Etapa atual
+                      {sortBy === 'etapa_asc' ? (
+                        <ArrowUp className="w-4 h-4 text-caneta" aria-hidden="true" />
+                      ) : sortBy === 'etapa_desc' ? (
+                        <ArrowDown className="w-4 h-4 text-caneta" aria-hidden="true" />
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 opacity-50" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
+                  <th
+                    scope="col"
+                    aria-sort={sortBy === 'missoes_asc' ? 'ascending' : sortBy === 'missoes_desc' ? 'descending' : 'none'}
+                    className="px-4 py-3 font-semibold"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort('missoes_desc', 'missoes_asc')}
+                      className="inline-flex items-center gap-1.5 hover:text-grafite transition-colors"
+                    >
+                      Missões
+                      {sortBy === 'missoes_asc' ? (
+                        <ArrowUp className="w-4 h-4 text-caneta" aria-hidden="true" />
+                      ) : sortBy === 'missoes_desc' ? (
+                        <ArrowDown className="w-4 h-4 text-caneta" aria-hidden="true" />
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 opacity-50" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
+                  <th
+                    scope="col"
+                    aria-sort={sortBy === 'nota_asc' ? 'ascending' : sortBy === 'nota_desc' ? 'descending' : 'none'}
+                    className="px-4 py-3 font-semibold"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleColumnSort('nota_desc', 'nota_asc')}
+                      className="inline-flex items-center gap-1.5 hover:text-grafite transition-colors"
+                    >
+                      Nota
+                      {sortBy === 'nota_asc' ? (
+                        <ArrowUp className="w-4 h-4 text-caneta" aria-hidden="true" />
+                      ) : sortBy === 'nota_desc' ? (
+                        <ArrowDown className="w-4 h-4 text-caneta" aria-hidden="true" />
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 opacity-50" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
                   <th scope="col" className="px-4 py-3 font-semibold">Situação</th>
                   <th scope="col" className="px-4 py-3 font-semibold text-right">
                     <span className="sr-only">Ação</span>
@@ -504,8 +766,14 @@ export default function ProfessorDashboardPage() {
               <tbody className="divide-y divide-linha">
                 {filteredList.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-10 text-center text-grafite-2">
-                      Nenhum estudante encontrado com o filtro atual.
+                    <td colSpan={7} className="p-10 text-center text-grafite-2 space-y-3">
+                      <p>Nenhum estudante encontrado com os filtros atuais.</p>
+                      {hasActiveFilters && (
+                        <button type="button" onClick={handleClearFilters} className="btn btn-secundario !min-h-10 !py-1.5">
+                          <X className="w-4 h-4" aria-hidden="true" />
+                          Limpar filtros
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (
