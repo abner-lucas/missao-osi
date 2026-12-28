@@ -27,8 +27,11 @@ export function asNumber(value: unknown, fallback = 0): number {
 
 export const TEACHER_COOKIE = 'missao_osi_teacher';
 
+// No default: without the variable the teacher area stays closed (routes answer 500)
 export function getTeacherAccessKey(): string {
-  return process.env.TEACHER_ACCESS_KEY || 'redes2026';
+  const key = process.env.TEACHER_ACCESS_KEY?.trim();
+  if (!key) throw new Error('TEACHER_ACCESS_KEY não configurada');
+  return key;
 }
 
 export function teacherToken(): string {
